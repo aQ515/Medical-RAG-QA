@@ -1,2 +1,27 @@
+# 密钥与配置
+.env
+.env.*
+!.env.example
+*.key
+
+# Python
 __pycache__/
 *.pyc
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 运行时数据
+indexes/
+uploads/
+data/*.pkl
+
+# 编辑器
+.idea/
+.vscode/
+.DS_Store
+
+# 备份
+*.bak
+*.bak-*

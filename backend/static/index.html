@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>私有知识库问答</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:"PingFang SC","Microsoft YaHei",sans-serif; background:#f5f6f8; color:#1f2329; height:100vh; }
+  .app { display:flex; height:100vh; }
+  .side { width:300px; background:#fff; border-right:1px solid #e5e6eb; display:flex; flex-direction:column; }
+  .side h1 { font-size:17px; padding:20px; border-bottom:1px solid #f0f1f2; }
+  .side h1 small { display:block; font-size:12px; color:#8a9099; font-weight:400; margin-top:4px; }
+  .upload { margin:16px; border:2px dashed #c9cdd4; border-radius:8px; padding:22px 12px; text-align:center; color:#646a73; font-size:13px; cursor:pointer; transition:.2s; }
+  .upload:hover, .upload.drag { border-color:#2f6fed; background:#f0f5ff; color:#2f6fed; }
+  .upload input { display:none; }
+  .doclist { flex:1; overflow:auto; padding:0 16px 16px; }
+  .doclist .title { font-size:12px; color:#8a9099; margin:8px 0; }
+  .doc { display:flex; align-items:center; justify-content:space-between; padding:10px; border:1px solid #e5e6eb; border-radius:6px; margin-bottom:8px; font-size:13px; }
+  .doc .del { color:#c9cdd4; cursor:pointer; font-size:16px; }
+  .doc .del:hover { color:#f53f3f; }
+  .status { font-size:11px; color:#8a9099; }
+  .main { flex:1; display:flex; flex-direction:column; background:#fff; }
+  .chat { flex:1; overflow:auto; padding:24px; }
+  .msg { margin-bottom:18px; line-height:1.8; }
+  .msg .who { font-size:12px; color:#8a9099; margin-bottom:4px; }
+  .msg.q .body { background:#eef3ff; padding:10px 14px; border-radius:8px; display:inline-block; max-width:80%; }
+  .msg.a .body { white-space:pre-wrap; }
+  .meta { font-size:12px; color:#8a9099; margin-top:8px; }
+  .stage { font-size:12px; color:#2f6fed; margin-bottom:6px; }
+  .input { display:flex; gap:10px; padding:16px 24px; border-top:1px solid #e5e6eb; }
+  .input input { flex:1; border:1px solid #c9cdd4; border-radius:6px; padding:10px 12px; font-size:14px; outline:none; }
+  .input input:focus { border-color:#2f6fed; }
+  .input button { background:#2f6fed; color:#fff; border:none; border-radius:6px; padding:0 24px; cursor:pointer; font-size:14px; }
+  .input button:disabled { background:#c9cdd4; cursor:not-allowed; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="side">
+    <h1>私有知识库<small>上传文档后即可基于文档提问</small></h1>
+    <div class="upload" id="drop">
+      点击或拖拽文件到此上传<br><span class="status">支持 txt / md / pdf</span>
+      <input type="file" id="file" accept=".txt,.md,.pdf">
+    </div>
+    <div class="doclist">
+      <div class="title">我的文档</div>
+      <div id="docs"></div>
+    </div>
+  </div>
+  <div class="main">
+    <div class="chat" id="chat">
+      <div class="msg"><div class="who">系统</div><div class="body">上传文档后，在上面输入问题即可。</div></div>
+    </div>
+    <div class="input">
+      <input id="q" placeholder="输入问题，回车发送" autocomplete="off">
+      <button id="send">发送</button>
+    </div>
+  </div>
+</div>
+<script>
+const chat = document.getElementById('chat');
+const q = document.getElementById('q');
+const send = document.getElementById('send');
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('file');
+const USER = 'default';
+
+function addMsg(who, text, cls) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + (cls || '');
+  d.innerHTML = '<div class="who">' + who + '</div><div class="body"></div>';
+  d.querySelector('.body').textContent = text;
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+  return d;
+}
+
+async function loadDocs() {
+  const r = await fetch('/api/docs?user_id=' + USER);
+  const data = await r.json();
+  const box = document.getElementById('docs');
+  box.innerHTML = '';
+  (data.docs || []).forEach(d => {
+    const el = document.createElement('div');
+    el.className = 'doc';
+    el.innerHTML = '<span>' + d.name + '<br><span class="status">' +
+      (d.status === 'ready' ? (d.chunks_count || 0) + ' 个片段' : '解析中…') +
+      '</span></span><span class="del">×</span>';
+    el.querySelector('.del').onclick = async () => {
+      await fetch('/api/docs/' + d.id + '?user_id=' + USER, {method:'DELETE'});
+      loadDocs();
+    };
+    box.appendChild(el);
+  });
+}
+
+async function upload(f) {
+  const fd = new FormData();
+  fd.append('file', f);
+  addMsg('系统', '正在上传 ' + f.name + '…');
+  const r = await fetch('/api/upload?user_id=' + USER, {method:'POST', body:fd});
+  const data = await r.json();
+  if (data.error) { addMsg('系统', data.error); return; }
+  addMsg('系统', '已上传，后台解析中…');
+  loadDocs();
+  setTimeout(loadDocs, 3000);
+}
+
+drop.onclick = () => fileInput.click();
+fileInput.onchange = e => { if (e.target.files[0]) upload(e.target.files[0]); };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('drag'); };
+drop.ondragleave = () => drop.classList.remove('drag');
+drop.ondrop = e => {
+  e.preventDefault(); drop.classList.remove('drag');
+  if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]);
+};
+
+async function ask() {
+  const text = q.value.trim();
+  if (!text) return;
+  q.value = ''; send.disabled = true;
+  addMsg('我', text, 'q');
+  const a = addMsg('助手', '', 'a');
+  const body = a.querySelector('.body');
+  let stage = document.createElement('div');
+  stage.className = 'stage';
+  a.querySelector('.who').after(stage);
+
+  const r = await fetch('/chat', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({question:text, user_id:USER})
+  });
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, {stream:true});
+    const parts = buf.split('\n\n');
+    buf = parts.pop();
+    for (const part of parts) {
+      let ev = '', data = '';
+      part.split('\n').forEach(line => {
+        if (line.startsWith('event: ')) ev = line.slice(7);
+        if (line.startsWith('data: ')) data = line.slice(6);
+      });
+      if (!data) continue;
+      const d = JSON.parse(data);
+      if (ev === 'stage') stage.textContent = d.msg;
+      else if (ev === 'token') { body.textContent += d.text; chat.scrollTop = chat.scrollHeight; }
+      else if (ev === 'done') {
+        stage.remove();
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.textContent = '参考文档：' + (d.sources || []).join('、') + ' ｜ 命中 ' + d.count + ' 个片段';
+        a.appendChild(meta);
+      }
+    }
+  }
+  send.disabled = false;
+}
+
+send.onclick = ask;
+q.onkeydown = e => { if (e.key === 'Enter') ask(); };
+loadDocs();
+</script>
+</body>
+</html>

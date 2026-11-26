@@ -1,49 +1,148 @@
-# 医药文档RAG问答
+# 私有知识库问答
 
-用检索增强生成做的医药文档问答。先把说明书和资料切碎存成向量，提问的时候先检索出相关片段，再让大模型只根据这些片段回答，比直接问大模型乱编的情况少很多。
+基于文档上传的问答系统：用户上传 txt / md / pdf，系统后台解析切分入库，之后可基于这些文档提问。
 
-## 用法
+## 一、功能
 
-```bash
-pip install -r requirements.txt
+- 文件拖拽上传、列表管理（按 `user_id` 隔离）
+- 后台异步解析：切分 → 向量化 → 入库
+- 混合检索：TF-IDF（字面）+ Embedding（语义）两路融合
+- Rerank 重排：CrossEncoder 可选；未启用时按查询词覆盖度打分
+- SSE 流式回答，带来源引用
 
-# 命令行问答
-python main.py
+## 二、架构
 
-# 跑检索效果评估
-python eval.py
+```
+浏览器（单文件页面）
+   │  POST /api/upload      上传文件
+   │  POST /chat  (SSE)     问答
+   ▼
+FastAPI  ── BackgroundTasks（异步切分入库）
+   │
+   ▼
+混合检索  ├─ TF-IDF（jieba 分词）
+          └─ Embedding（text2vec-base-chinese）
+              ↓ 融合 + Rerank
+   ▼
+大模型生成（百炼 / DeepSeek，仅基于检索片段）
+   ▼
+本地索引：uploads/（原文件） + indexes/state.json（片段、向量、归属）
 ```
 
-生成答案那步要配一个兼容OpenAI接口的大模型，用环境变量设置：
+## 三、快速开始
 
-OPENAI_API_KEY是必填的，用国内的模型再填OPENAI_BASE_URL，LLM_MODEL不填默认deepseek-chat。
+### 1. 依赖
 
-## 文件
+| 依赖 | 用途 |
+|---|---|
+| Python 3.13 | 运行环境 |
+| sentence-transformers | Embedding 模型（首次运行下载，约 300 MB） |
+| 百炼 API Key | 生成回答 |
 
-- doc_loader.py - 加载txt文档
-- chunk.py - 文本切分
-- retriever.py - tfidf检索，最开始写的版本，留着做对比
-- embedding.py - 文本转向量
-- vector_store.py - 向量检索
-- generator.py - 拼prompt和调大模型
-- qa.py - 把上面几步串起来
-- main.py - 命令行交互
-- eval.py - 检索效果评估
-- test_questions.txt - 测试问题
-- data/ - 知识库，四份药品说明书和高血压用药资料
+### 2. 安装
 
-## 检索方式
+```powershell
+cd Medical-RAG-QA
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -r requirements.txt -i https://pypi.org/simple
+pip install -r requirements-api.txt -i https://pypi.org/simple
+```
 
-eval.py 里对比了 tfidf 和 embedding 两种检索在 test_questions.txt 上的 top3 命中情况，跑一下就能看到具体数字。
+首次运行需要下载 embedding 模型 `shibing624/text2vec-base-chinese`。国内设置镜像：
 
-tfidf 只能匹配字面，问法和资料里的写法不一致就容易漏。比如资料里写的是"头痛"，问"头疼"就检索不到布洛芬那篇，换成向量检索才能匹配上，这也是后来换成 embedding 的主要原因。
+```powershell
+$env:HF_ENDPOINT = "https://hf-mirror.com"
+```
 
-## 踩坑
+### 3. 配置
 
-- TfidfVectorizer 直接喂中文不行，它默认按空格切词，得先分词，这里用的 jieba
-- jieba 切出来的单字词会被 TfidfVectorizer 默认过滤掉，太短的词匹配不到
-- tfidf 只认字面，问"头疼"找不到资料里的"头痛"，后来换成 embedding 向量检索
-- 切分一开始是按固定长度硬切，句子经常被切成两半，检索出来的片段读不通，改成在句号附近断开
-- 切分留了重叠，top3 里经常有两段内容几乎一样，加了个按开头去重的处理
-- 检索没加阈值的时候，问个完全不相干的问题也会硬塞三段进去，反而干扰大模型，加了阈值过滤
-- 不配 OPENAI_API_KEY 的话大模型那步会直接报错，main.py 启动时先提示一下
+项目根目录建 `.env`（已加入 `.gitignore`）：
+
+```ini
+OPENAI_API_KEY=sk-你的key
+OPENAI_BASE_URL=https://你的接口地址/v1
+LLM_MODEL=qwen-plus
+RERANK_ENABLED=0
+```
+
+- `RERANK_ENABLED=1` 时启用 CrossEncoder 重排（首次需下载模型）；默认 0 用规则打分。
+- `HF_ENDPOINT` 可写进 `.env` 或系统环境变量，避免每次设置。
+
+### 4. 启动
+
+```powershell
+python main.py
+```
+
+或：
+
+```powershell
+python -m uvicorn backend.main:app --port 8003
+```
+
+浏览器打开 `http://localhost:8003`。
+
+### 5. Docker 方式（可选）
+
+```powershell
+docker compose up -d --build
+```
+
+访问 `http://localhost:8003`。`.env` 会被自动读取，不会进镜像。
+
+## 四、接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/upload` | 上传文件，后台解析（支持 txt / md / pdf） |
+| GET | `/api/docs` | 文档列表（按 `user_id` 过滤） |
+| DELETE | `/api/docs/{id}` | 删除文档 |
+| POST | `/chat` | SSE 流式问答 |
+| GET | `/api/health` | 探活 |
+
+`POST /chat` 请求体：
+
+```json
+{"question": "布洛芬禁忌什么", "user_id": "default"}
+```
+
+SSE 事件：`stage`（阶段进度）→ `token`（逐字回答）→ `done`（来源与命中数）。
+
+## 五、目录
+
+```
+chunk.py              # 文本切分（保留）
+embedding.py          # 向量化（保留）
+retriever.py          # TF-IDF 检索（保留，用于混合检索）
+vector_store.py       # 向量检索（保留）
+generator.py          # 拼 prompt + 调模型（保留）
+doc_loader.py         # 文件读取（保留）
+eval.py               # 检索评测脚本（保留）
+data/                 # 原有示例文档
+backend/
+├── main.py           # FastAPI 应用与接口
+├── config.py         # 配置
+├── store.py          # 多租户文档与索引存储
+├── pipeline.py       # 混合检索 + Rerank
+└── static/index.html # 前端页面
+uploads/              # 上传的原文件（运行时生成）
+indexes/              # 索引与向量（运行时生成）
+```
+
+## 六、检索实现
+
+混合检索把两路结果归一化后加权融合（向量 0.6 / 字面 0.4），再按 Rerank 分数取 top-k。
+
+Rerank 有两种模式：
+- `RERANK_ENABLED=1`：用 CrossEncoder 对查询与片段的相关性打分；
+- `RERANK_ENABLED=0`：按查询词在片段中的覆盖度结合检索分数打分。
+
+片段按 `user_id` 存在 `indexes/state.json` 的对应分组下，检索只取当前用户的数据。
+
+## 七、已知限制
+
+- 上传内容存本地文件和 JSON，不适合多实例部署；
+- PDF 只做纯文本抽取，扫描件（图片型）需要额外的 OCR；
+- 混合检索的权重是固定值，没有针对具体文档集调优；
+- 未配置 Key 时问答会返回生成失败，但检索与来源仍可用。

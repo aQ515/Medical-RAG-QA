@@ -1,0 +1,12 @@
+.venv/
+venv/
+.git/
+.idea/
+__pycache__/
+*.pyc
+.env
+data/
+indexes/
+uploads/
+docker/
+*.bak

@@ -1,0 +1,5 @@
+# API 层新增依赖
+fastapi
+uvicorn[standard]
+python-multipart
+pypdf
