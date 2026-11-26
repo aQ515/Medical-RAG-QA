@@ -1,4 +1,4 @@
-"""启动私有知识库 API 服务。"""
+"""启动 企业私有知识库 Agent 服务。"""
 from backend.main import app
 
 if __name__ == "__main__":

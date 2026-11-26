@@ -1,4 +1,4 @@
-# 私有知识库问答服务
+# 企业私有知识库 Agent · 服务编排
 # 用法：docker compose up -d --build
 # 访问：http://localhost:8003
 

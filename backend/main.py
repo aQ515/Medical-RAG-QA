@@ -1,4 +1,4 @@
-"""私有知识库问答 API。
+"""企业私有知识库 Agent · API 层。
 
 启动：uvicorn backend.main:app --port 8003
 """
@@ -16,7 +16,7 @@ from backend.config import settings
 from backend import store, pipeline
 import generator
 
-app = FastAPI(title="私有知识库问答")
+app = FastAPI(title="企业私有知识库 Agent")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
